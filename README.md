@@ -1,7 +1,7 @@
 Python Code Reviewer 🔍
 AI-powered Python code analysis tool that detects bugs, security issues, readability problems, and performance bottlenecks.
 Features
-
+ 
 Static Analysis: Pylint + Bandit for proven bug and security detection
 AI Analysis: Claude AI finds subtle logic errors and design issues
 Comprehensive Reports: Categorized by severity with actionable suggestions
