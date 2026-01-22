@@ -10,6 +10,8 @@ from dataclasses import dataclass, asdict
 from enum import Enum
 import tempfile
 import os
+import anthropic
+import re
 
 
 class Severity(Enum):
@@ -235,15 +237,130 @@ class PerformanceAnalyzer(StaticAnalyzer):
         return issues
 
 
+class ClaudeAnalyzer(StaticAnalyzer):
+    """AI-powered code analysis using Claude"""
+    
+    def __init__(self, api_key: str = None):
+        super().__init__()
+        self.api_key = api_key or os.environ.get('ANTHROPIC_API_KEY')
+        if not self.api_key:
+            raise ValueError("ANTHROPIC_API_KEY must be set in environment or passed to constructor")
+        self.client = anthropic.Anthropic(api_key=self.api_key)
+    
+    def analyze(self, code: str, file_path: str = None) -> List[CodeIssue]:
+        """Use Claude to analyze code for bugs, security, readability, and performance"""
+        issues = []
+        
+        prompt = f"""You are an expert Python code reviewer. Analyze the following Python code for:
+1. Bugs and logic errors
+2. Security vulnerabilities
+3. Readability and maintainability issues
+4. Performance problems
+
+For each issue found, provide:
+- Category (bug/security/readability/performance)
+- Severity (critical/high/medium/low/info)
+- Line number (if applicable)
+- Description of the issue
+- Suggested fix
+
+Format your response as a JSON array of issues. Each issue should have this structure:
+{{
+  "category": "bug|security|readability|performance",
+  "severity": "critical|high|medium|low|info",
+  "line": <line_number or null>,
+  "message": "description of the issue",
+  "suggestion": "how to fix it"
+}}
+
+Only return the JSON array, nothing else.
+
+Code to review:
+```python
+{code}
+```"""
+
+        try:
+            message = self.client.messages.create(
+                model="claude-sonnet-4-20250514",
+                max_tokens=4000,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ]
+            )
+            
+            # Extract text from response
+            response_text = message.content[0].text
+            
+            # Try to extract JSON from the response
+            # Claude might wrap it in markdown code blocks
+            json_match = re.search(r'```(?:json)?\s*(\[.*?\])\s*```', response_text, re.DOTALL)
+            if json_match:
+                json_str = json_match.group(1)
+            else:
+                # Try to find JSON array directly
+                json_match = re.search(r'\[.*\]', response_text, re.DOTALL)
+                if json_match:
+                    json_str = json_match.group(0)
+                else:
+                    json_str = response_text
+            
+            # Parse the JSON
+            claude_issues = json.loads(json_str)
+            
+            # Convert to CodeIssue objects
+            for issue in claude_issues:
+                try:
+                    category = IssueCategory(issue.get('category', 'bug'))
+                    severity = Severity(issue.get('severity', 'medium'))
+                    
+                    issues.append(CodeIssue(
+                        category=category,
+                        severity=severity,
+                        message=issue.get('message', ''),
+                        line=issue.get('line'),
+                        tool='claude',
+                        suggestion=issue.get('suggestion', '')
+                    ))
+                except (ValueError, KeyError) as e:
+                    print(f"Warning: Skipping malformed issue from Claude: {e}")
+                    continue
+        
+        except anthropic.APIError as e:
+            print(f"Error calling Claude API: {e}")
+        except json.JSONDecodeError as e:
+            print(f"Error parsing Claude response as JSON: {e}")
+            print(f"Response was: {response_text[:200]}...")
+        except Exception as e:
+            print(f"Unexpected error in Claude analysis: {e}")
+        
+        return issues
+
+
 class CodeReviewer:
     """Main code reviewer orchestrator"""
     
-    def __init__(self):
+    def __init__(self, use_ai: bool = False, api_key: str = None):
+        """
+        Initialize code reviewer
+        
+        Args:
+            use_ai: Whether to include AI-powered analysis (requires API key)
+            api_key: Anthropic API key (or set ANTHROPIC_API_KEY env var)
+        """
         self.analyzers: List[StaticAnalyzer] = [
             PylintAnalyzer(),
             BanditAnalyzer(),
             PerformanceAnalyzer(),
         ]
+        
+        if use_ai:
+            try:
+                self.analyzers.append(ClaudeAnalyzer(api_key))
+                print("AI-powered analysis enabled with Claude")
+            except ValueError as e:
+                print(f"Warning: {e}")
+                print("Continuing with static analysis only")
     
     def review(self, code: str, file_path: str = None) -> Dict[str, Any]:
         """
@@ -355,11 +472,33 @@ def find_matches(list1, list2):
                 matches.append(item1)
     return matches
 
+def divide_numbers(a, b):
+    # Bug: no zero check
+    return a / b
+
 # Style issue: unused import
 # Performance: inefficient set creation
 unique_items = set([1, 2, 3, 4, 5])
 """
     
-    reviewer = CodeReviewer()
+    # Run with static analysis only
+    print("\n" + "="*60)
+    print("RUNNING STATIC ANALYSIS ONLY")
+    print("="*60)
+    reviewer = CodeReviewer(use_ai=False)
     results = reviewer.review(sample_code)
     reviewer.print_report(results)
+    
+    # Run with AI analysis (requires ANTHROPIC_API_KEY environment variable)
+    print("\n\n" + "="*60)
+    print("RUNNING WITH AI-POWERED ANALYSIS")
+    print("="*60)
+    print("Set ANTHROPIC_API_KEY environment variable to enable AI analysis")
+    
+    try:
+        ai_reviewer = CodeReviewer(use_ai=True, api_key=None)
+        ai_results = ai_reviewer.review(sample_code)
+        ai_reviewer.print_report(ai_results)
+    except Exception as e:
+        print(f"Could not run AI analysis: {e}")
+        print("Continuing with static analysis results only")
