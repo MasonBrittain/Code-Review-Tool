@@ -1,49 +1,73 @@
-Python Code Reviewer 🔍
-AI-powered Python code analysis tool that detects bugs, security issues, readability problems, and performance bottlenecks.
-Features
+# 🔍 Python Code Reviewer
+
+An AI-powered code analysis tool that detects bugs, security vulnerabilities, readability issues, and performance problems in Python code.
+
+## Tech Stack
+- **Static Analysis:** Pylint, Bandit
+  
+- **AI Analysis:** Claude Sonnet 4.5 (Anthropic API)
+
+- **Language:** Python 3.7+
+
+- **Libraries:** anthropic, python-dotenv
+
+## Key Files
+**code_reviewer.py** – Main analyzer with static & AI layers
+
+**.env** – API key storage (gitignored)
+
+**requirements.txt** – Dependencies
+
+
+##  Features
+Bug Detection – Logic errors, edge cases, runtime failures
+
+Security Scanning – Vulnerabilities, unsafe patterns
+
+Readability Analysis – Code clarity, maintainability
  
-Static Analysis: Pylint + Bandit for proven bug and security detection
-AI Analysis: Claude AI finds subtle logic errors and design issues
-Comprehensive Reports: Categorized by severity with actionable suggestions
+Performance Checks – Inefficient patterns, optimizations
+ 
+AI-Powered Deep Analysis – Finds subtle issues static tools miss
+ 
+Detailed Reports – Categorized by severity with suggestions
+ 
+## Setup
+ 
+```bash
+git clone https://github.com/MasonBrittain/python-code-reviewer.git
+cd python-code-reviewer
+pip install -r requirements.txt
+```
 
-Installation
-bashpip install pylint bandit anthropic python-dotenv
-Quick Start
-Basic Usage (Static Analysis Only)
-pythonfrom code_reviewer import CodeReviewer
-
-code = """
-def divide(a, b):
-    return a / b
-"""
+## Usage
+**Static Analysis Only:**
+```
+from code_reviewer import CodeReviewer
 
 reviewer = CodeReviewer(use_ai=False)
-results = reviewer.review(code)
-reviewer.print_report(results)
-With AI Analysis
-1. Get API key from Anthropic Console
-2. Set environment variable:
-bash# Windows
-set ANTHROPIC_API_KEY=sk-ant-your-key-here
 
-# Mac/Linux
-export ANTHROPIC_API_KEY='sk-ant-your-key-here'
-3. Run with AI:
-pythonreviewer = CodeReviewer(use_ai=True)
 results = reviewer.review(code)
+
 reviewer.print_report(results)
-Using .env File (Recommended)
-Create .env file:
-ANTHROPIC_API_KEY=sk-ant-your-key-here
-Add to code:
-pythonfrom dotenv import load_dotenv
+```
+
+**With AI Analysis:**
+```
+from dotenv import load_dotenv
 load_dotenv()
-⚠️ Add .env to your .gitignore!
-Cost
-AI analysis with Claude Sonnet 4.5:
+
+reviewer = CodeReviewer(use_ai=True)
+
+results = reviewer.review(code)
+
+reviewer.print_report(results)
+```
+## Cost
+Claude Sonnet 4.5 pricing:
 
 100-line file: ~$0.01-$0.05
+
 1000-line file: ~$0.10-$0.50
 
-License
-MIT License
+
