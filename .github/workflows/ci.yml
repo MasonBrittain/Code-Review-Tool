@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run tests
+        run: pytest --cov=codereview --cov-report=term-missing
+
+  self-review:
+    name: self-review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      # Full history so --diff can find the merge base on pull requests.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      # Annotations land inline on the diff. Never gates the build on its own
+      # — the SARIF upload and the fail-on step below do that.
+      - name: Annotate findings
+        if: github.event_name == 'pull_request'
+        run: codereview codereview --diff origin/${{ github.base_ref }} --format github
+        continue-on-error: true
+
+      - name: Review own source
+        run: codereview codereview --format sarif -o codereview.sarif
+        continue-on-error: true
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: codereview.sarif
+          category: codereview
+
+      # The gate. Anything at high or above fails the job.
+      - name: Enforce severity threshold
+        run: codereview codereview --fail-on high

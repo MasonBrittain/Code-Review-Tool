@@ -53,8 +53,10 @@ any file that changed.
 | Flag | Use for |
 | --- | --- |
 | `--format terminal` | Reading in a shell. Colourised, grouped by file. |
-| `--format json` | Piping into another tool. Includes counts and per-tool totals. |
+| `--format json` | Piping into another tool. Includes counts, per-tool totals and AI token usage. |
 | `--format markdown` | Pasting into a pull request comment. |
+| `--format sarif` | GitHub code scanning, Azure DevOps, IDE problem panels. |
+| `--format github` | Inline annotations on a pull request from a GitHub Actions job. |
 
 Add `-o report.json` to write to a file instead of stdout.
 
@@ -127,11 +129,50 @@ exclude = [".venv", "build", "migrations", "*_pb2.py"]
 fail_on = "high"          # exit 1 at this severity or worse
 min_severity = "info"     # hide anything below this
 jobs = 8                  # concurrent analyzer runs; 0 = auto
+cache = true              # reuse results for unchanged files
+baseline = ".codereview-baseline.json"
+
 ai_model = "claude-opus-5"
+ai_effort = "high"        # low | medium | high | xhigh | max
 ai_max_tokens = 16000
+ai_max_chunk_lines = 400  # split files longer than this
+ai_triage = false         # let Claude dismiss false positives
 ```
 
 Command line flags override the file.
+
+## Adopting on an existing codebase
+
+Pointing this at an established project produces a wall of findings, which is
+the fastest way to have it switched off. Record what's already there, then let
+CI fail only on what you add:
+
+```bash
+codereview --write-baseline .codereview-baseline.json   # once
+codereview --baseline .codereview-baseline.json          # every run after
+```
+
+Baseline entries deliberately ignore line numbers, so adding an import at the
+top of a file doesn't resurrect every finding below it. Re-record at any time —
+`--write-baseline` ignores an existing baseline so a fixed finding doesn't stay
+recorded.
+
+## CI
+
+`.github/workflows/ci.yml` runs the test suite on Python 3.10–3.13 and reviews
+this repository with its own tool. Adapt the second job for your project:
+
+```yaml
+- run: pip install codereview
+- run: codereview src/ --format github          # inline PR annotations
+- run: codereview src/ --format sarif -o out.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  with: { sarif_file: out.sarif }
+- run: codereview src/ --fail-on high           # the gate
+```
+
+Use `--diff origin/${{ github.base_ref }}` to annotate only what the pull
+request changed.
 
 ## AI review
 
@@ -142,6 +183,46 @@ codereview src/app.py --ai
 
 Or pass the key directly with `--api-key`. Findings from Claude appear with
 `ai` in the tool column alongside everything else.
+
+The AI pass is built to be worth its cost:
+
+- **Structured outputs.** The response is constrained by a JSON schema, so
+  there's no prose to strip and no parse-failure path.
+- **Line-numbered source.** The model reads line numbers off its input rather
+  than counting them, so reported positions are accurate.
+- **Prompt caching.** The review rubric is a cached prefix, so a multi-file run
+  pays for it once instead of once per file.
+- **Chunking.** Files over `ai_max_chunk_lines` are reviewed in overlapping
+  slices, and findings are mapped back to absolute line numbers.
+- **Result caching.** Unchanged files are not re-sent, so a re-run costs
+  nothing. `--no-cache` disables it; `--clear-cache` starts fresh.
+- **Refusal handling.** Reviewing security code can trip the API's safety
+  classifiers, so requests opt into server-side fallbacks rather than losing
+  the file.
+
+`--format json` reports token usage and an estimated cost for the run.
+
+### Triage mode
+
+```bash
+codereview src/ --ai-triage
+```
+
+Static analyzers trade precision for recall. Triage mode passes their findings
+back to Claude along with the file, and drops the ones it judges to be false
+positives — a deliberate broad `except`, an unused argument required by an
+interface. When the model is unsure it keeps the finding, since dropping a real
+bug is worse than leaving a questionable warning.
+
+### Cost control
+
+| Setting | Effect |
+| --- | --- |
+| `--ai-effort low` | Cheapest and fastest. Good for a quick pass. |
+| `--ai-effort high` | Default. |
+| `--ai-effort max` | Most thorough, most expensive. |
+| `--diff REF` | Only sends files that changed. |
+| result cache | Re-running an unchanged file costs nothing. |
 
 ## Library use
 
@@ -171,6 +252,9 @@ pip install -e ".[dev]"
 pytest
 codereview codereview   # the tool reviewing its own source
 ```
+
+CI runs both on every push and pull request, and uploads the tool's findings
+about itself to code scanning.
 
 ## Migrating from `CodeReview.py`
 

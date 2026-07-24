@@ -9,7 +9,9 @@ from pathlib import Path
 
 from . import __version__
 from .analyzers import build as build_analyzers
-from .config import ALL_ANALYZERS, Config, ConfigError, load_config
+from .baseline import Baseline, BaselineError
+from .cache import CACHE_DIRNAME, ResultCache
+from .config import AI_EFFORT_LEVELS, ALL_ANALYZERS, Config, ConfigError, load_config
 from .discovery import DiscoveryError, discover
 from .models import ReviewResult, Severity
 from .reporters import build as build_reporter
@@ -39,7 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="*",
         help="files or directories to review (default: the current directory)",
     )
-    parser.add_argument("--version", action="version", version=f"codereview {__version__}")
+    parser.add_argument(
+        "--version", action="version", version=f"codereview {__version__}"
+    )
 
     selection = parser.add_argument_group("selection")
     selection.add_argument(
@@ -78,8 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
         "-f",
         "--format",
         default="terminal",
-        choices=("terminal", "json", "markdown"),
-        help="output format (default: terminal)",
+        choices=("terminal", "json", "markdown", "sarif", "github"),
+        help=(
+            "output format (default: terminal). 'sarif' feeds GitHub code "
+            "scanning; 'github' emits inline workflow annotations"
+        ),
     )
     output.add_argument(
         "-o",
@@ -112,8 +119,43 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="number of concurrent analyzer runs (default: auto)",
     )
-    behaviour.add_argument("--ai-model", metavar="ID", help="Claude model to use for --ai")
-    behaviour.add_argument("--api-key", metavar="KEY", help="Anthropic API key for --ai")
+    behaviour.add_argument(
+        "--no-cache",
+        action="store_true",
+        help=f"ignore and do not write the {CACHE_DIRNAME}/ result cache",
+    )
+    behaviour.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="delete every cached result before running",
+    )
+
+    baseline = parser.add_argument_group("baseline")
+    baseline.add_argument(
+        "--baseline",
+        metavar="FILE",
+        help="suppress findings recorded in FILE so only new ones are reported",
+    )
+    baseline.add_argument(
+        "--write-baseline",
+        metavar="FILE",
+        help="record the current findings to FILE and exit 0",
+    )
+
+    ai = parser.add_argument_group("ai review")
+    ai.add_argument("--ai-model", metavar="ID", help="Claude model to use (default: claude-opus-5)")
+    ai.add_argument(
+        "--ai-effort",
+        metavar="LEVEL",
+        choices=AI_EFFORT_LEVELS,
+        help=f"how hard the model works. Choices: {', '.join(AI_EFFORT_LEVELS)}",
+    )
+    ai.add_argument(
+        "--ai-triage",
+        action="store_true",
+        help="have Claude dismiss static-analysis false positives (implies --ai)",
+    )
+    ai.add_argument("--api-key", metavar="KEY", help="Anthropic API key for --ai")
 
     return parser
 
@@ -129,7 +171,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = _resolve_config(args)
-    except (ConfigError, ValueError) as exc:
+        baseline = _load_baseline(args, config)
+    except (BaselineError, ConfigError, ValueError) as exc:
         print(f"codereview: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
@@ -145,7 +188,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"codereview: no Python files{reason} to review", file=sys.stderr)
         return EXIT_OK
 
-    reviewer = CodeReviewer(config, build_analyzers(config.analyzers, config))
+    cache = ResultCache.open(enabled=config.cache)
+    if args.clear_cache:
+        cache.clear()
+    cache.prune()
+
+    reviewer = CodeReviewer(
+        config,
+        build_analyzers(config.analyzers, config),
+        cache=cache,
+        baseline=baseline,
+    )
     if args.api_key:
         for analyzer in reviewer.analyzers:
             if analyzer.name == "ai":
@@ -155,6 +208,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.quiet:
         result.errors = []
 
+    if args.write_baseline:
+        path = Baseline.from_issues(result.issues).save(Path(args.write_baseline))
+        print(
+            f"codereview: recorded {result.total_issues} finding(s) to {path}",
+            file=sys.stderr,
+        )
+        return EXIT_OK
+
     _emit(result, args)
 
     return EXIT_ISSUES if result.exceeds(config.fail_on) else EXIT_OK
@@ -163,25 +224,42 @@ def main(argv: list[str] | None = None) -> int:
 def _resolve_config(args: argparse.Namespace) -> Config:
     config = load_config(Path(args.config) if args.config else None)
 
-    analyzers = list(args.enable) if args.enable else list(config.analyzers)
-    if args.ai and "ai" not in analyzers:
-        analyzers.append("ai")
-    for name in args.disable or []:
-        if name in analyzers:
-            analyzers.remove(name)
-    if not analyzers:
-        raise ValueError("every analyzer was disabled; nothing to run")
-
-    exclude = tuple(config.exclude) + tuple(args.exclude or ())
-
     return config.with_overrides(
-        analyzers=tuple(analyzers),
-        exclude=exclude,
+        analyzers=_resolve_analyzers(args, config),
+        exclude=tuple(config.exclude) + tuple(args.exclude or ()),
         fail_on=Severity.parse(args.fail_on) if args.fail_on else None,
         min_severity=Severity.parse(args.min_severity) if args.min_severity else None,
         jobs=args.jobs,
+        cache=False if args.no_cache else None,
+        baseline=args.baseline,
         ai_model=args.ai_model,
+        ai_effort=args.ai_effort,
+        ai_triage=True if args.ai_triage else None,
     )
+
+
+def _resolve_analyzers(args: argparse.Namespace, config: Config) -> tuple[str, ...]:
+    analyzers = list(args.enable) if args.enable else list(config.analyzers)
+
+    # Triage runs through the same analyzer, so asking for it implies --ai.
+    if (args.ai or args.ai_triage) and "ai" not in analyzers:
+        analyzers.append("ai")
+
+    for name in args.disable or []:
+        if name in analyzers:
+            analyzers.remove(name)
+
+    if not analyzers:
+        raise ValueError("every analyzer was disabled; nothing to run")
+    return tuple(analyzers)
+
+
+def _load_baseline(args: argparse.Namespace, config: Config) -> Baseline | None:
+    # Writing a baseline means recording what is there now, so an existing one
+    # must not filter the findings first.
+    if args.write_baseline or not config.baseline:
+        return None
+    return Baseline.load(Path(config.baseline))
 
 
 def _emit(result: ReviewResult, args: argparse.Namespace) -> None:
