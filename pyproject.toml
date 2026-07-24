@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codereview"
+version = "0.2.0"
+description = "Static and AI-assisted code review for Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Mason Brittain" }]
+keywords = ["linting", "static-analysis", "code-review", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+dependencies = [
+    "ruff>=0.5",
+    "pylint>=3.0",
+    "bandit>=1.7",
+    "radon>=6.0",
+]
+
+[project.optional-dependencies]
+ai = ["anthropic>=0.40"]
+types = ["mypy>=1.8"]
+dev = [
+    "codereview[ai,types]",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+]
+
+[project.scripts]
+codereview = "codereview.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/MasonBrittain/Code-Review-Tool"
+Issues = "https://github.com/MasonBrittain/Code-Review-Tool/issues"
+
+[tool.setuptools.packages.find]
+include = ["codereview*"]
+
+[tool.codereview]
+analyzers = ["ruff", "pylint", "bandit", "radon", "patterns"]
+exclude = [".git", ".venv", "__pycache__", "build", "dist", "examples"]
+fail_on = "high"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "C4", "UP", "SIM", "RET"]
+
+[tool.pylint.main]
+disable = [
+    "missing-module-docstring",
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "too-few-public-methods",
+]
+max-line-length = 100
