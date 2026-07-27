@@ -195,14 +195,70 @@ def _normalise(message: str) -> str:
     return _WHITESPACE.sub(" ", lowered).strip()
 
 
+#: Claude API prices in US dollars per million tokens, by model. Cache writes
+#: cost 1.25x input and cache reads 0.1x, per the published pricing.
+MODEL_PRICES: dict[str, tuple[float, float]] = {
+    "claude-opus-5": (5.00, 25.00),
+    "claude-opus-4-8": (5.00, 25.00),
+    "claude-sonnet-5": (3.00, 15.00),
+    "claude-haiku-4-5": (1.00, 5.00),
+}
+
+
 @dataclass
-class ReviewResult:
+class Usage:
+    """Token counters for the AI pass, so a run can report what it cost."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    requests: int = 0
+
+    def add(self, usage: Any) -> None:
+        """Accumulate one API response's usage block."""
+        self.requests += 1
+        self.input_tokens += getattr(usage, "input_tokens", 0) or 0
+        self.output_tokens += getattr(usage, "output_tokens", 0) or 0
+        self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
+        self.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", 0) or 0
+
+    def __bool__(self) -> bool:
+        return self.requests > 0
+
+    def estimated_cost(self, model: str) -> float | None:
+        """Approximate USD cost, or None when the model's price is unknown."""
+        price = MODEL_PRICES.get(model)
+        if price is None:
+            return None
+        per_input, per_output = price
+        return (
+            self.input_tokens * per_input
+            + self.cache_write_tokens * per_input * 1.25
+            + self.cache_read_tokens * per_input * 0.10
+            + self.output_tokens * per_output
+        ) / 1_000_000
+
+    def to_dict(self, model: str | None = None) -> dict[str, Any]:
+        data = asdict(self)
+        if model:
+            cost = self.estimated_cost(model)
+            data["estimated_cost_usd"] = None if cost is None else round(cost, 4)
+        return data
+
+
+@dataclass
+class ReviewResult:  # pylint: disable=too-many-instance-attributes
     """Everything a review run produced."""
 
     issues: list[CodeIssue] = field(default_factory=list)
     files_reviewed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     duration_seconds: float = 0.0
+    usage: Usage = field(default_factory=Usage)
+    cached_files: int = 0
+    suppressed: int = 0
+    model: str | None = None
 
     @property
     def total_issues(self) -> int:
@@ -239,7 +295,7 @@ class ReviewResult:
         return [issue for issue in self.issues if issue.file == file]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "total_issues": self.total_issues,
             "files_reviewed": self.files_reviewed,
             "duration_seconds": round(self.duration_seconds, 3),
@@ -249,6 +305,13 @@ class ReviewResult:
             "errors": self.errors,
             "issues": [issue.to_dict() for issue in self.issues],
         }
+        if self.cached_files:
+            data["cached_files"] = self.cached_files
+        if self.suppressed:
+            data["suppressed_by_baseline"] = self.suppressed
+        if self.usage:
+            data["usage"] = self.usage.to_dict(self.model or "")
+        return data
 
 
 def merge_issues(issues: Iterable[CodeIssue]) -> list[CodeIssue]:
