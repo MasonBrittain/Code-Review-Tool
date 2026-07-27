@@ -185,7 +185,8 @@ class ClaudeAnalyzer(Analyzer):
         if self._client is None:
             # Imported lazily so the package works without the optional extra.
             try:
-                import anthropic  # pylint: disable=import-outside-toplevel
+                # pylint: disable=import-outside-toplevel,import-error
+                import anthropic
             except ImportError as exc:
                 raise AnalyzerError(
                     "the anthropic package is not installed. Install it with: "
@@ -284,7 +285,10 @@ class ClaudeAnalyzer(Analyzer):
 
     def _request(self, *, system: str, user: str, schema: dict) -> dict | None:
         """One structured-output call, returning the parsed object."""
-        import anthropic  # pylint: disable=import-outside-toplevel
+        # anthropic is an optional extra, so it is imported at the point of use
+        # and may legitimately be absent — `available()` gates this method.
+        # pylint: disable=import-outside-toplevel,import-error
+        import anthropic
 
         params = {
             "model": self.config.ai_model,
