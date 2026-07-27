@@ -122,6 +122,15 @@ class TestSelection:
         empty.mkdir()
         assert main([str(empty), "-c", str(project / ".codereview.toml")]) == EXIT_OK
 
+    def test_ai_triage_implies_ai(self, project, capsys, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        path = write(project, "bad.py", BAD_SOURCE)
+        main([str(path), "-c", str(project / ".codereview.toml"), "--ai-triage", "-f", "json"])
+        # No API key, so the analyzer reports itself unavailable rather than
+        # silently not being in the run at all.
+        errors = json.loads(capsys.readouterr().out)["errors"]
+        assert any("ai" in error for error in errors)
+
     def test_version_flag(self, capsys):
         with pytest.raises(SystemExit) as exc:
             main(["--version"])

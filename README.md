@@ -63,11 +63,5 @@ results = reviewer.review(code)
 
 reviewer.print_report(results)
 ```
-## Cost
-Claude Sonnet 4.5 pricing:
-
-100-line file: ~$0.01-$0.05
-
-1000-line file: ~$0.10-$0.50
 
 
