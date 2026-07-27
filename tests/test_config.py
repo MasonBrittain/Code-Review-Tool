@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import pytest
 
+from codereview import config as config_module
 from codereview.config import Config, ConfigError, find_config, load_config
 from codereview.models import Severity
+
+
+def test_toml_parser_is_usable_on_every_supported_version():
+    """tomllib is stdlib from 3.11; on 3.10 the tomli fallback must match it."""
+    parser = config_module.tomllib
+    assert hasattr(parser, "load")
+    assert issubclass(parser.TOMLDecodeError, Exception)
 
 
 def test_defaults_when_no_file_found(tmp_path):

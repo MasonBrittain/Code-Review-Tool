@@ -55,10 +55,13 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      # The optional extras are installed so pylint can resolve the lazy
+      # `anthropic` and `mypy` imports. Reviewing the source needs them
+      # importable even though running the tool does not.
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
+          pip install -e ".[ai,types]"
 
       # Annotations land inline on the diff. Never gates the build on its own
       # — the SARIF upload and the fail-on step below do that.
