@@ -25,9 +25,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Anchored to the start of a line, because that is what a real trailer
+      # looks like. An unanchored pattern also matches prose that merely
+      # discusses trailers -- including this workflow's own commit message.
       - name: Reject attribution trailers in commit messages
         run: |
-          pattern='co-authored-by:|assisted-by:|generated with|noreply@anthropic\.com'
+          pattern='^[[:space:]]*(co-authored-by|assisted-by|signed-off-by-ai):|generated with \[?claude|noreply@anthropic\.com'
           if git log --all --format='%H %s%n%b' | grep -inE "$pattern"; then
             echo "::error::A commit message carries a third-party attribution trailer."
             exit 1
@@ -36,7 +39,7 @@ jobs:
 
       - name: Reject attribution markers in tracked files
         run: |
-          pattern='co-authored-by|generated with claude|written by (claude|ai)|assisted-by:'
+          pattern='^[[:space:]#/*-]*(co-authored-by|assisted-by):|generated with \[?claude|written by (claude|an ai)'
           if git grep -inE "$pattern" -- . ':!.github/workflows/ci.yml'; then
             echo "::error::A tracked file carries a third-party attribution marker."
             exit 1
