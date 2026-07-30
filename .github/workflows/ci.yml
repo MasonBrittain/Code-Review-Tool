@@ -13,6 +13,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Commits and source files carry the repository owner's authorship only.
+  # This runs over full history so a rewrite or a rebase cannot reintroduce a
+  # trailer that an incremental check would skip.
+  provenance:
+    name: provenance
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Reject attribution trailers in commit messages
+        run: |
+          pattern='co-authored-by:|assisted-by:|generated with|noreply@anthropic\.com'
+          if git log --all --format='%H %s%n%b' | grep -inE "$pattern"; then
+            echo "::error::A commit message carries a third-party attribution trailer."
+            exit 1
+          fi
+          echo "Commit messages are clean."
+
+      - name: Reject attribution markers in tracked files
+        run: |
+          pattern='co-authored-by|generated with claude|written by (claude|ai)|assisted-by:'
+          if git grep -inE "$pattern" -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::A tracked file carries a third-party attribution marker."
+            exit 1
+          fi
+          echo "Tracked files are clean."
+
   test:
     name: tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
